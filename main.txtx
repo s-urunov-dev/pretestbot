@@ -1,0 +1,195 @@
+import asyncio
+import logging
+import re
+import sys
+from aiogram import Bot, Dispatcher, F, html
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import StatesGroup, State
+from aiogram.types import Message, InlineKeyboardButton, KeyboardButton, CallbackQuery, ReplyKeyboardRemove
+from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
+
+TOKEN = "8360201816:AAEkANkzkMKPcDASCW5n6fjNBH9ME-YohAc"
+dp = Dispatcher()
+
+
+def main_button():
+    kb = ReplyKeyboardBuilder()
+    kb.add(KeyboardButton(text="✨ Something"))
+    kb.add(KeyboardButton(text="🛠 Support"))
+    kb.add(KeyboardButton(text="🌐 Language"))
+    return kb.adjust(1)
+
+
+def rm_button():
+    return ReplyKeyboardRemove()
+
+
+class RegisterForm(StatesGroup):
+    full_name = State()
+    phone_number = State()
+    gmail = State()
+    source = State()
+
+
+@dp.message(CommandStart())
+async def start_handler(message: Message):
+    ikb = InlineKeyboardBuilder()
+    ikb.add(InlineKeyboardButton(text="📝 Register now", callback_data="register"))
+    await message.answer("🎥 Video...", reply_markup=main_button().as_markup())
+    await message.answer(
+        f"👋 Hello, {html.bold(message.from_user.full_name)}!\nWelcome to Pretest! \nRegister now 👇",
+        reply_markup=ikb.as_markup()
+    )
+
+
+@dp.callback_query(F.data == "register")
+async def register_callback(callback: CallbackQuery, state: FSMContext):
+    await callback.message.edit_text('About Pretest...')
+    await state.set_state(RegisterForm.full_name)
+    msg = await callback.message.answer("👤 What is your full name?", reply_markup=rm_button())
+    await state.update_data(last_bot_message=msg.message_id)
+
+
+@dp.message(RegisterForm.full_name)
+async def full_name_step(message: Message, state: FSMContext):
+    data = await state.get_data()
+    if "last_bot_message" in data:
+        try:
+            await message.bot.delete_message(message.chat.id, data["last_bot_message"])
+        except:
+            pass
+
+    if len(message.text) < 3 or not all(x.isalpha() or x.isspace() for x in message.text):
+        msg = await message.answer("⚠️ Please enter a valid full name (letters only).")
+        await state.update_data(last_bot_message=msg.message_id)
+        await message.delete()
+        return
+
+    await state.update_data(full_name=message.text)
+    await message.delete()
+    await state.set_state(RegisterForm.phone_number)
+
+    kb = ReplyKeyboardBuilder()
+    kb.add(KeyboardButton(text="📞 Share contact", request_contact=True))
+    msg = await message.answer("📱 Please share your contact:", reply_markup=kb.as_markup())
+    await state.update_data(last_bot_message=msg.message_id)
+
+
+@dp.message(RegisterForm.phone_number, F.contact)
+async def phone_contact_step(message: Message, state: FSMContext):
+    data = await state.get_data()
+    if "last_bot_message" in data:
+        try:
+            await message.bot.delete_message(message.chat.id, data["last_bot_message"])
+        except:
+            pass
+
+    phone = message.contact.phone_number
+    if not phone.startswith("+"):
+        phone = "+" + phone
+    await state.update_data(phone_number=phone)
+    await message.delete()
+    await state.set_state(RegisterForm.gmail)
+    msg = await message.answer("✉️ Please enter your Gmail address:", reply_markup=rm_button())
+    await state.update_data(last_bot_message=msg.message_id)
+
+
+@dp.message(RegisterForm.phone_number, F.text)
+async def phone_text_step(message: Message, state: FSMContext):
+    data = await state.get_data()
+    if "last_bot_message" in data:
+        try:
+            await message.bot.delete_message(message.chat.id, data["last_bot_message"])
+        except:
+            pass
+
+    phone = message.text.strip()
+    if not re.match(r"^\+998\d{9}$", phone):
+        msg = await message.answer("⚠️ Please enter a valid phone number (e.g. +998901234567).")
+        await state.update_data(last_bot_message=msg.message_id)
+        await message.delete()
+        return
+
+    await state.update_data(phone_number=phone)
+    await message.delete()
+    await state.set_state(RegisterForm.gmail)
+    msg = await message.answer("✉️ Please enter your Gmail address:", reply_markup=rm_button())
+    await state.update_data(last_bot_message=msg.message_id)
+
+
+@dp.message(RegisterForm.gmail)
+async def gmail_step(message: Message, state: FSMContext):
+    data = await state.get_data()
+    if "last_bot_message" in data:
+        try:
+            await message.bot.delete_message(message.chat.id, data["last_bot_message"])
+        except:
+            pass
+
+    gmail = message.text.strip()
+    if not re.match(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$", gmail):
+        msg = await message.answer("⚠️ Please enter a valid Gmail address.")
+        await state.update_data(last_bot_message=msg.message_id)
+        await message.delete()
+        return
+
+    await state.update_data(gmail=gmail)
+    await message.delete()
+    await state.set_state(RegisterForm.source)
+
+    builder = InlineKeyboardBuilder()
+    builder.button(text="📱 Telegram", callback_data="src_telegram")
+    builder.button(text="👫 Friend", callback_data="src_friend")
+    builder.button(text="🔍 Google", callback_data="src_google")
+    builder.button(text="📷 Instagram", callback_data="src_instagram")
+    builder.button(text="❓ Other", callback_data="src_other")
+    builder.adjust(2)
+
+    msg = await message.answer("ℹ️ How did you hear about us?", reply_markup=builder.as_markup())
+    await state.update_data(last_bot_message=msg.message_id)
+
+
+@dp.callback_query(F.data.startswith("src_"))
+async def source_step(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    if "last_bot_message" in data:
+        try:
+            await callback.bot.delete_message(callback.message.chat.id, data["last_bot_message"])
+        except:
+            pass
+
+    sources = {
+        "src_telegram": "Telegram",
+        "src_friend": "Friend",
+        "src_google": "Google",
+        "src_other": "Other",
+        "src_instagram": "Instagram"
+    }
+
+    source = sources.get(callback.data, "Unknown")
+    await state.update_data(source=source)
+
+    user_data = await state.get_data()
+    await callback.message.answer(
+        f"✅ Registration complete!\n\n"
+        f"👤 Name: {user_data['full_name']}\n"
+        f"📞 Phone: {user_data['phone_number']}\n"
+        f"✉️ Gmail: {user_data['gmail']}\n"
+        f"ℹ️ Source: {user_data['source']}"
+    )
+
+    await state.clear()
+    await callback.answer()
+
+
+async def main():
+    bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+    asyncio.run(main())
